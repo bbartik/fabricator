@@ -227,3 +227,11 @@ pre.code.tall { max-height: 720px; }
 
 .footer { border-top: 1px solid var(--rule); padding: 28px 0 40px; color: var(--ink-3); font-size: 13px; }
 .footer p { margin: 4px 0; }
+
+/* option support */
+.matrix.options td, .matrix.options tbody th { vertical-align: middle; }
+.cell-no { display: block; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.cell-why { display: block; font-size: 12px; color: var(--ink-3); max-width: 300px; line-height: 1.4; margin-top: 2px; }
+.seg { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.seg-opt input:disabled + span { color: var(--ink-3); text-decoration: line-through; cursor: not-allowed; background: var(--paper-2); }
+.opt-note { font-size: 12px; color: var(--warn); font-weight: 400; margin: -4px 0 0; }

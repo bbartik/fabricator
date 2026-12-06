@@ -8,7 +8,7 @@ Advanced network designs (data center fabrics, EVPN-VXLAN, MPLS, multi-site DCI)
 
 | Design | Status | Vendors |
 |---|---|---|
-| 3-Stage EVPN-VXLAN Fabric (eBGP underlay, symmetric IRB, anycast GW) | published + generator | EOS · NX-OS · Junos |
+| 3-Stage EVPN-VXLAN Fabric (eBGP underlay, anycast GW; symmetric or asymmetric IRB; ingress replication or PIM underlay multicast with anycast RP) | published + generator | EOS · NX-OS · Junos |
 | 5-Stage EVPN-VXLAN with Super-Spine | planned | |
 | EVPN Multi-Site DCI | planned | |
 | SR-MPLS Core with L3VPN | planned | |
@@ -31,6 +31,17 @@ The generator page runs **the same templates** in the browser through Nunjucks, 
 ### Addressing
 
 One supernet (≥ /22) is split into four equal blocks: Loopback0 (router-ID), Loopback1 (VTEP), /31 links, tenant subnets. Spines share the base ASN; leaf *n* gets base + *n*. L2VNI = 10000 + VLAN, L3VNI = 50001 upward per VRF, RTs are explicit `VNI:VNI`.
+
+### Options and vendor support (3-stage)
+
+| Option | EOS | NX-OS | Junos |
+|---|---|---|---|
+| Symmetric IRB (default) | ✓ | ✓ | ✓ (`irb-symmetric-routing`, 21.x+) |
+| Asymmetric IRB | ✓ | — symmetric only | ✓ |
+| Ingress replication (default) | ✓ | ✓ | ✓ |
+| Underlay multicast, anycast RP | ✓ | ✓ | — IR only for EVPN-VXLAN on QFX |
+
+Support lives in `VENDORS[...]["supports"]` in the model; the generator greys out unsupported choices and the matrix marks them.
 
 ## Develop
 

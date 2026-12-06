@@ -17,7 +17,7 @@ import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from markupsafe import Markup
 
-from .model import DEFAULTS
+from .model import DEFAULTS, MODES, UNSUPPORTED, VENDORS as MODEL_VENDORS
 from .render import render_fabric, template_sources
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,8 +42,14 @@ def load_catalog() -> tuple[dict, list[dict]]:
             problems.append(f"id {d.get('id')!r} != filename {path.stem!r}")
         if problems:
             raise SystemExit(f"{path.name}: undefined taxonomy entries: {problems}")
-        for key, empty in (("platforms", {}), ("vendor_notes", {}), ("sections", []), ("generator", False)):
+        for key, empty in (("platforms", {}), ("vendor_notes", {}), ("sections", []),
+                           ("generator", False), ("tech_exceptions", {})):
             d.setdefault(key, empty)
+        bad = [t for t in d["tech_exceptions"] if t not in d["tech"]]
+        if bad:
+            raise SystemExit(f"{path.name}: tech_exceptions for tags not in tech: {bad}")
+        d["has"] = {v: [t for t in d["tech"] if v not in d["tech_exceptions"].get(t, [])]
+                    for v in d["vendors"]}
         designs.append(d)
     return taxonomy, designs
 
@@ -87,15 +93,21 @@ def build() -> Path:
 
     # vendor x tech matrix: cell -> list of designs
     matrix = {
-        t: {v: [d for d in designs if t in d["tech"] and v in d["vendors"]] for v in vendors}
+        t: {v: [d for d in designs if v in d["has"] and t in d["has"][v]] for v in vendors}
         for t in tech
     }
     tech_groups: dict[str, list[str]] = {}
     for t, meta in tech.items():
         tech_groups.setdefault(meta["group"], []).append(t)
 
+    option_rows = [
+        {"key": key, "value": val, "label": label,
+         "cells": {v: {"ok": val in MODEL_VENDORS[v]["supports"][key],
+                       "why": UNSUPPORTED.get((v, key, val), "")} for v in MODEL_VENDORS}}
+        for key, choices in MODES.items() for val, label in choices.items()
+    ]
     common = dict(taxonomy=taxonomy, vendors=vendors, tech=tech, designs=designs,
-                  published=published, defaults=DEFAULTS)
+                  published=published, defaults=DEFAULTS, option_rows=option_rows)
 
     write(OUT / "index.html", env.get_template("index.html").render(
         root="./", page="home", matrix=matrix, tech_groups=tech_groups, **common))

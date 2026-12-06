@@ -23,6 +23,7 @@ VENDORS = {
         "spine_downlink": "Ethernet{n}",  # n = 1 + leaf index
         "spine_downlink_base": 1,
         "host_port": "Ethernet1",
+        "supports": {"irb_mode": ["symmetric", "asymmetric"], "bum_mode": ["ingress", "multicast"]},
     },
     "cisco": {
         "name": "Cisco",
@@ -32,6 +33,7 @@ VENDORS = {
         "spine_downlink": "Ethernet1/{n}",
         "spine_downlink_base": 1,
         "host_port": "Ethernet1/1",
+        "supports": {"irb_mode": ["symmetric"], "bum_mode": ["ingress", "multicast"]},
     },
     "juniper": {
         "name": "Juniper",
@@ -41,7 +43,22 @@ VENDORS = {
         "spine_downlink": "et-0/0/{n}",
         "spine_downlink_base": 0,
         "host_port": "xe-0/0/0",
+        "supports": {"irb_mode": ["symmetric", "asymmetric"], "bum_mode": ["ingress"]},
     },
+}
+
+# Why a vendor lacks an option; shown to the user instead of a config.
+UNSUPPORTED = {
+    ("cisco", "irb_mode", "asymmetric"):
+        "NX-OS VXLAN EVPN implements symmetric IRB only; asymmetric IRB is not an option on Nexus 9000.",
+    ("juniper", "bum_mode", "multicast"):
+        "Junos EVPN-VXLAN on QFX floods BUM with ingress replication; PIM underlay multicast is "
+        "used for static (non-EVPN) VXLAN. Use ingress replication for this design.",
+}
+
+MODES = {
+    "irb_mode": {"symmetric": "Symmetric IRB", "asymmetric": "Asymmetric IRB"},
+    "bum_mode": {"ingress": "Ingress replication", "multicast": "Underlay multicast (PIM ASM)"},
 }
 
 LIMITS = {"spines": (1, 8), "leaves": (1, 64), "max_supernet_prefix": 22}
@@ -53,6 +70,9 @@ DEFAULTS = {
     "leaves": 4,
     "tenant_prefix": 24,
     "anycast_mac": "02:1c:73:00:00:01",
+    "irb_mode": "symmetric",
+    "bum_mode": "ingress",
+    "mcast_range": "239.1.0.0/16",
     "vrfs": [
         {"name": "TENANT-A", "vlans": [{"id": 10, "name": "WEB"}, {"id": 20, "name": "APP"}]},
     ],
@@ -122,6 +142,17 @@ def build_fabric(params: dict, vendor: str) -> dict:
     vp = VENDORS[vendor]
     p = {**DEFAULTS, **{k: v for k, v in params.items() if v is not None}}
 
+    modes = {}
+    for key, choices in MODES.items():
+        val = str(p[key]).strip().lower()
+        if val not in choices:
+            raise FabricError(f"{key} must be one of: {', '.join(choices)}")
+        if val not in vp["supports"][key]:
+            raise FabricError(UNSUPPORTED[(vendor, key, val)])
+        modes[key] = val
+    symmetric = modes["irb_mode"] == "symmetric"
+    multicast = modes["bum_mode"] == "multicast"
+
     asn_base = to_int(p["asn_base"], "Base ASN")
     n_sp = to_int(p["spines"], "Spines")
     n_lf = to_int(p["leaves"], "Leaves")
@@ -149,12 +180,27 @@ def build_fabric(params: dict, vendor: str) -> dict:
         "tenant": base + 3 * qsize,
     }
     qlen = plen + 2
-    if n_sp + n_lf + 1 > qsize:
+    if n_sp + n_lf + 2 > qsize:
         raise FabricError("Supernet too small for router-id loopbacks")
     if 2 * n_sp * n_lf > qsize:
         raise FabricError("Supernet too small for point-to-point links")
     if not 8 <= tprefix <= 30 or tprefix < qlen:
         raise FabricError(f"Tenant subnet prefix must be between /{max(8, qlen)} and /30")
+
+    # Underlay multicast: anycast RP from the top of the Loopback0 block, one ASM group per L2VNI.
+    rp_address = ""
+    mcast_range = ""
+    mbase = 0
+    msize = 0
+    if multicast:
+        rp_address = int_to_ip(blocks["loopback0"] + qsize - 2)
+        mbase, mplen = parse_prefix(str(p["mcast_range"]))
+        first = mbase // 2 ** 24
+        if not 224 <= first <= 239 or first == 232 or mplen > 28 or mbase < ip_to_int("224.0.1.0"):
+            raise FabricError("Multicast range must be an ASM block inside 224.0.1.0-239.255.255.255 "
+                              "(not 232/8 SSM), /28 or larger")
+        mcast_range = f"{int_to_ip(mbase)}/{mplen}"
+        msize = 2 ** (32 - mplen)
 
     # Tenants: VLANs, VNIs, subnets.
     vrfs_in = p["vrfs"]
@@ -188,6 +234,11 @@ def build_fabric(params: dict, vendor: str) -> dict:
             if (t_index + 1) * tsize > qsize:
                 raise FabricError("Supernet too small for the tenant subnets requested")
             net = blocks["tenant"] + t_index * tsize
+            group = ""
+            if multicast:
+                if t_index + 2 > msize:
+                    raise FabricError("Multicast range too small for one group per VNI")
+                group = int_to_ip(mbase + 1 + t_index)
             t_index += 1
             vlans.append(
                 {
@@ -198,6 +249,7 @@ def build_fabric(params: dict, vendor: str) -> dict:
                     "gateway": int_to_ip(net + 1),
                     "gateway_cidr": f"{int_to_ip(net + 1)}/{tprefix}",
                     "rt": f"{10000 + vid}:{10000 + vid}",
+                    "mcast_group": group,
                 }
             )
         vrfs.append(
@@ -283,6 +335,10 @@ def build_fabric(params: dict, vendor: str) -> dict:
         "links": links,
     }
 
+    if multicast:
+        plan["blocks"].append({"name": "Anycast RP (spines)", "prefix": f"{rp_address}/32"})
+        plan["blocks"].append({"name": "BUM multicast groups", "prefix": mcast_range})
+
     return {
         "vendor": vendor,
         "vendor_name": vp["name"],
@@ -293,7 +349,15 @@ def build_fabric(params: dict, vendor: str) -> dict:
             "spines": n_sp,
             "leaves": n_lf,
             "tenant_prefix": tprefix,
+            "irb_mode": modes["irb_mode"],
+            "bum_mode": modes["bum_mode"],
         },
+        "symmetric": symmetric,
+        "multicast": multicast,
+        "irb_label": MODES["irb_mode"][modes["irb_mode"]],
+        "bum_label": MODES["bum_mode"][modes["bum_mode"]],
+        "rp_address": rp_address,
+        "mcast_range": mcast_range,
         "spine_asn": asn_base,
         "anycast_mac": macs["colon"],
         "anycast_mac_dotted": macs["dotted"],

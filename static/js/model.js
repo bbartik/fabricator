@@ -5,11 +5,27 @@
 
   const VENDORS = {
     arista: { name: "Arista", os: "EOS", leaf_uplink: "Ethernet{n}", leaf_uplink_base: 49,
-      spine_downlink: "Ethernet{n}", spine_downlink_base: 1, host_port: "Ethernet1" },
+      spine_downlink: "Ethernet{n}", spine_downlink_base: 1, host_port: "Ethernet1",
+      supports: { irb_mode: ["symmetric", "asymmetric"], bum_mode: ["ingress", "multicast"] } },
     cisco: { name: "Cisco", os: "NX-OS", leaf_uplink: "Ethernet1/{n}", leaf_uplink_base: 49,
-      spine_downlink: "Ethernet1/{n}", spine_downlink_base: 1, host_port: "Ethernet1/1" },
+      spine_downlink: "Ethernet1/{n}", spine_downlink_base: 1, host_port: "Ethernet1/1",
+      supports: { irb_mode: ["symmetric"], bum_mode: ["ingress", "multicast"] } },
     juniper: { name: "Juniper", os: "Junos", leaf_uplink: "et-0/0/{n}", leaf_uplink_base: 48,
-      spine_downlink: "et-0/0/{n}", spine_downlink_base: 0, host_port: "xe-0/0/0" },
+      spine_downlink: "et-0/0/{n}", spine_downlink_base: 0, host_port: "xe-0/0/0",
+      supports: { irb_mode: ["symmetric", "asymmetric"], bum_mode: ["ingress"] } },
+  };
+
+  const UNSUPPORTED = {
+    "cisco|irb_mode|asymmetric":
+      "NX-OS VXLAN EVPN implements symmetric IRB only; asymmetric IRB is not an option on Nexus 9000.",
+    "juniper|bum_mode|multicast":
+      "Junos EVPN-VXLAN on QFX floods BUM with ingress replication; PIM underlay multicast is " +
+      "used for static (non-EVPN) VXLAN. Use ingress replication for this design.",
+  };
+
+  const MODES = {
+    irb_mode: { symmetric: "Symmetric IRB", asymmetric: "Asymmetric IRB" },
+    bum_mode: { ingress: "Ingress replication", multicast: "Underlay multicast (PIM ASM)" },
   };
 
   const LIMITS = { spines: [1, 8], leaves: [1, 64], max_supernet_prefix: 22 };
@@ -21,6 +37,9 @@
     leaves: 4,
     tenant_prefix: 24,
     anycast_mac: "02:1c:73:00:00:01",
+    irb_mode: "symmetric",
+    bum_mode: "ingress",
+    mcast_range: "239.1.0.0/16",
     vrfs: [{ name: "TENANT-A", vlans: [{ id: 10, name: "WEB" }, { id: 20, name: "APP" }] }],
   };
 
@@ -90,6 +109,16 @@
     const p = Object.assign({}, DEFAULTS);
     for (const [k, v] of Object.entries(params || {})) if (v !== null && v !== undefined) p[k] = v;
 
+    const modes = {};
+    for (const [key, choices] of Object.entries(MODES)) {
+      const val = String(p[key]).trim().toLowerCase();
+      if (!(val in choices)) throw new FabricError(`${key} must be one of: ${Object.keys(choices).join(", ")}`);
+      if (!vp.supports[key].includes(val)) throw new FabricError(UNSUPPORTED[`${vendor}|${key}|${val}`]);
+      modes[key] = val;
+    }
+    const symmetric = modes.irb_mode === "symmetric";
+    const multicast = modes.bum_mode === "multicast";
+
     const asnBase = toInt(p.asn_base, "Base ASN");
     const nSp = toInt(p.spines, "Spines");
     const nLf = toInt(p.leaves, "Leaves");
@@ -109,10 +138,24 @@
     const qsize = 2 ** (32 - plen - 2);
     const blocks = { loopback0: base, loopback1: base + qsize, p2p: base + 2 * qsize, tenant: base + 3 * qsize };
     const qlen = plen + 2;
-    if (nSp + nLf + 1 > qsize) throw new FabricError("Supernet too small for router-id loopbacks");
+    if (nSp + nLf + 2 > qsize) throw new FabricError("Supernet too small for router-id loopbacks");
     if (2 * nSp * nLf > qsize) throw new FabricError("Supernet too small for point-to-point links");
     if (tprefix < 8 || tprefix > 30 || tprefix < qlen) {
       throw new FabricError(`Tenant subnet prefix must be between /${Math.max(8, qlen)} and /30`);
+    }
+
+    let rpAddress = "", mcastRange = "", mbase = 0, msize = 0;
+    if (multicast) {
+      rpAddress = intToIp(blocks.loopback0 + qsize - 2);
+      const [mb, mplen] = parsePrefix(String(p.mcast_range));
+      mbase = mb;
+      const first = Math.floor(mbase / 2 ** 24);
+      if (first < 224 || first > 239 || first === 232 || mplen > 28 || mbase < ipToInt("224.0.1.0")) {
+        throw new FabricError("Multicast range must be an ASM block inside 224.0.1.0-239.255.255.255 " +
+          "(not 232/8 SSM), /28 or larger");
+      }
+      mcastRange = `${intToIp(mbase)}/${mplen}`;
+      msize = 2 ** (32 - mplen);
     }
 
     const vrfsIn = p.vrfs;
@@ -145,6 +188,11 @@
           throw new FabricError("Supernet too small for the tenant subnets requested");
         }
         const net = blocks.tenant + tIndex * tsize;
+        let group = "";
+        if (multicast) {
+          if (tIndex + 2 > msize) throw new FabricError("Multicast range too small for one group per VNI");
+          group = intToIp(mbase + 1 + tIndex);
+        }
         tIndex += 1;
         vlans.push({
           id: vid,
@@ -154,6 +202,7 @@
           gateway: intToIp(net + 1),
           gateway_cidr: `${intToIp(net + 1)}/${tprefix}`,
           rt: `${10000 + vid}:${10000 + vid}`,
+          mcast_group: group,
         });
       }
       vrfs.push({ name, l3vni, l3vni_vlan: l3vniVlan, rt: `${l3vni}:${l3vni}`, vlans });
@@ -207,10 +256,20 @@
       links,
     };
 
+    if (multicast) {
+      plan.blocks.push({ name: "Anycast RP (spines)", prefix: `${rpAddress}/32` });
+      plan.blocks.push({ name: "BUM multicast groups", prefix: mcastRange });
+    }
+
     return {
       vendor, vendor_name: vp.name, os: vp.os,
       params: { asn_base: asnBase, supernet: `${intToIp(base)}/${plen}`, spines: nSp, leaves: nLf,
-        tenant_prefix: tprefix },
+        tenant_prefix: tprefix, irb_mode: modes.irb_mode, bum_mode: modes.bum_mode },
+      symmetric, multicast,
+      irb_label: MODES.irb_mode[modes.irb_mode],
+      bum_label: MODES.bum_mode[modes.bum_mode],
+      rp_address: rpAddress,
+      mcast_range: mcastRange,
       spine_asn: asnBase,
       anycast_mac: macs.colon,
       anycast_mac_dotted: macs.dotted,
@@ -219,7 +278,7 @@
     };
   }
 
-  const api = { VENDORS, DEFAULTS, LIMITS, FabricError, buildFabric };
+  const api = { VENDORS, DEFAULTS, LIMITS, MODES, UNSUPPORTED, FabricError, buildFabric };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.FabricModel = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -3,7 +3,12 @@ title: 3-Stage EVPN-VXLAN Fabric
 status: published
 category: data-center
 generator: true
-tech: [clos-3stage, ebgp-underlay, evpn, vxlan, symmetric-irb, anycast-gateway]
+tech: [clos-3stage, ebgp-underlay, evpn, vxlan, symmetric-irb, asymmetric-irb, anycast-gateway,
+       ingress-replication, underlay-multicast]
+# tag -> vendors that implement the design but not that option
+tech_exceptions:
+  asymmetric-irb: [cisco]
+  underlay-multicast: [juniper]
 vendors: [arista, cisco, juniper]
 platforms:
   arista: 7050X / 7280R (leaf), 7050X / 7800R (spine)
@@ -51,9 +56,65 @@ sections:
       differs on every leaf in an eBGP design. EOS handles this one way and NX-OS and Junos
       another. Explicit RTs remove the ambiguity and keep the door open for mixed-vendor sites.
 
-      **Ingress replication for BUM.** No multicast underlay to design or operate. The cost is
-      head-end replication on the ingress leaf, which is fine until a VNI spans many dozens of VTEPs
-      with heavy BUM.
+      **Ingress replication for BUM by default.** No multicast underlay to design or operate.
+      Underlay multicast is the alternative when VNIs get wide; see the options below.
+
+  - title: "Option: symmetric vs asymmetric IRB"
+    body: |
+      Both put a distributed anycast gateway on every leaf. They differ in where the packet
+      is routed and what each leaf must carry.
+
+      | | Symmetric | Asymmetric |
+      |---|---|---|
+      | Routed on | ingress **and** egress leaf | ingress leaf only |
+      | Carried across the fabric in | the VRF's L3VNI | the destination VLAN's L2VNI |
+      | VLANs/SVIs per leaf | only the ones it hosts | **every** VLAN in the VRF |
+      | Extra config | L3VNI per VRF (+ transit VLAN on NX-OS) | none |
+      | Type-5 / external prefixes | native | needs a separate design |
+      | Host state per leaf | MAC/IP of remote hosts in imported VNIs | ARP/MAC for every host in every VNI |
+
+      **Pick symmetric** as the default: per-leaf state scales with what that leaf hosts, and
+      border leaves and multi-site gateways expect an L3VNI anyway. **Pick asymmetric** for
+      small fabrics where every VLAN is everywhere already, or where a platform lacks L3VNI
+      support. It's operationally simpler, with no L3VNI or transit VLAN, but it doesn't scale
+      past the point where every leaf can hold every tenant's hosts.
+
+      Asymmetric in the generator drops the L3VNI, the `vxlan vrf` / `associate-vrf` /
+      `irb-symmetric-routing` bindings, and the type-5 VRF stanza. VLAN-to-VNI mappings and the
+      anycast gateway stay the same.
+
+  - title: "Option: ingress replication vs underlay multicast"
+    body: |
+      **Ingress replication (IR):** the ingress VTEP unicasts one copy of each BUM frame to
+      every remote VTEP in the VNI's flood list, which is built from EVPN type-3 (IMET) routes.
+      No PIM, no RP, nothing extra in the underlay. Cost: N−1 copies per BUM frame on the ingress
+      leaf's uplinks.
+
+      **Underlay multicast:** each L2VNI maps to an ASM group, and the fabric replicates. The
+      generator builds:
+
+      - PIM sparse-mode on every fabric /31, on Loopback0, and on the leaf VTEP loopback
+      - An **anycast RP** on the spines (RFC 4610 PIM anycast-RP): the same /32 on a dedicated
+        spine loopback, advertised into the eBGP underlay, with each spine's Loopback0 in the
+        anycast-RP set
+      - One group per VNI from a configurable ASM range (default `239.1.0.0/16`, never `232/8`)
+
+      | | Ingress replication | Underlay multicast |
+      |---|---|---|
+      | Underlay complexity | none | PIM, RP redundancy, mroute state |
+      | BUM load on ingress uplinks | × remote VTEPs | 1 copy |
+      | Failure modes | EVPN only | EVPN + PIM/RP |
+      | Troubleshooting skill on staff | common | less common |
+      | Sweet spot | most enterprise DCs; ARP suppression keeps BUM low | wide VNIs, heavy BUM, or tenant multicast (TRM) later |
+
+      With ARP suppression on, which EVPN gives you by default on all three vendors, BUM is
+      mostly unknown-unicast and real multicast. Most enterprise fabrics never feel the IR tax.
+      Choose multicast when a single VNI spans dozens of VTEPs with real multicast traffic, or
+      when you plan to add TRM, which needs a multicast underlay anyway.
+
+      **Group allocation:** one group per VNI gives the most precise flooding but the most
+      mroute state. Many operators share one group across several VNIs. The generator uses one
+      per VNI for clarity.
 
   - title: Addressing plan
     body: |
@@ -65,6 +126,9 @@ sections:
       | 2nd quarter | Loopback1: VTEP source, leaves only |
       | 3rd quarter | /31 point-to-point links, allocated leaf-major |
       | 4th quarter | Tenant subnets, one per VLAN |
+
+      With underlay multicast, the anycast RP takes the second-to-last address of the
+      Loopback0 block (e.g. `10.0.63.254`), so it never collides with a router-ID.
 
       VNIs are derived: L2VNI = 10000 + VLAN ID, L3VNI = 50001 upward per VRF. This is
       deterministic, so anyone can read a VNI and know the VLAN.
@@ -99,7 +163,7 @@ sections:
       - Host multihoming (EVPN ESI-LAG / MLAG / vPC)
       - IPv6 underlay or RFC 5549 unnumbered peering
       - Border leaf and external connectivity
-      - Multicast underlay / TRM
+      - Tenant Routed Multicast (TRM)
       - Management plane, AAA, NTP, logging
 
 vendor_notes:
@@ -109,12 +173,22 @@ vendor_notes:
     - Anycast gateway is `ip virtual-router mac-address` + `ip address virtual` per SVI.
     - Per-VLAN MAC-VRFs (`vlan` under `router bgp`) with `redistribute learned`.
     - EVPN sessions need `send-community extended`, or RTs are silently dropped.
+    - **Asymmetric:** omit `vxlan vrf` and the VRF stanza under `router bgp`; type-2 MAC/IP
+      routes populate ARP on the local SVIs, so every VLAN must be on every leaf.
+    - **Underlay multicast:** `vxlan vlan <id> multicast group <g>` per VNI replaces the IMET
+      flood list. Needs `router multicast / ipv4 / routing` plus `router pim sparse-mode`.
+      Spines carry `anycast-rp <rp> <peer> register-count 15` for every spine, themselves included.
   cisco: |
     - Spines need `retain route-target all` under `l2vpn evpn`. Without it an eBGP spine with no
       local VRFs discards EVPN routes, which is the classic NX-OS lean-spine gotcha.
     - Next hop is preserved with an outbound route-map (`set ip next-hop unchanged`).
     - Each L3VNI needs a transit VLAN + SVI with `ip forward` (VLAN 3001 upward here).
     - `rd auto` is safe; RTs are explicit because `route-target auto` uses the local ASN.
+    - **Asymmetric IRB is not offered:** NX-OS VXLAN EVPN implements symmetric IRB only.
+    - **Underlay multicast:** `mcast-group <g>` under each `member vni` replaces
+      `ingress-replication protocol bgp`. PIM goes on loopback0, loopback1 (the NVE source must
+      be PIM-enabled) and the fabric links. The anycast RP lives on `loopback254`, with
+      `ip pim anycast-rp <rp> <spine-rid>` for each spine.
   juniper: |
     - Spines use `multihop no-nexthop-change` in the overlay group.
     - Junos permits one lo0 unit per routing instance, so router-ID and VTEP share `lo0.0`;
@@ -123,3 +197,9 @@ vendor_notes:
       type-2 symmetric IRB (`irb-symmetric-routing`) is release- and platform-dependent; check
       your target before relying on it in a mixed-vendor site.
     - `vni-options ... vrf-target` sets per-VNI RTs; `switch-options vrf-target` carries type-1/AD routes.
+    - **Symmetric:** `irb-symmetric-routing vni <l3vni>` together with `ip-prefix-routes` using the
+      same VNI. This is newer Junos (21.x+ on QFX5120); check your release.
+    - **Asymmetric:** the VRF keeps its IRBs but drops the L3VNI and type-5 stanza. This is
+      Junos's long-standing default behaviour when all VLANs are present on all leaves.
+    - **Underlay multicast is not offered:** Junos EVPN-VXLAN on QFX uses ingress replication
+      for BUM. PIM-based VXLAN flooding applies to static, non-EVPN VXLAN.

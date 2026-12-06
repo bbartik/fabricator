@@ -7,7 +7,9 @@
   const devTabs = document.getElementById("dev-tabs");
   const cfgOut = document.getElementById("cfg-out");
   const renderer = FabricRender.makeRenderer(nunjucks, window.FAB_TEMPLATES);
-  const FIELDS = ["vendor", "asn_base", "supernet", "spines", "leaves", "vrfs", "tenant_prefix", "anycast_mac"];
+  const FIELDS = ["vendor", "irb_mode", "bum_mode", "asn_base", "supernet", "spines", "leaves", "vrfs",
+    "tenant_prefix", "anycast_mac", "mcast_range"];
+  const RADIOS = ["vendor", "irb_mode", "bum_mode"];
 
   let current = { fabric: null, configs: {}, device: null };
 
@@ -38,6 +40,9 @@
         leaves: fd.get("leaves"),
         tenant_prefix: fd.get("tenant_prefix"),
         anycast_mac: fd.get("anycast_mac"),
+        irb_mode: fd.get("irb_mode"),
+        bum_mode: fd.get("bum_mode"),
+        mcast_range: fd.get("mcast_range"),
         vrfs: parseVrfs(fd.get("vrfs")),
       },
     };
@@ -54,13 +59,38 @@
     const q = new URLSearchParams(location.search);
     FIELDS.forEach((k) => {
       if (!q.has(k)) return;
-      if (k === "vendor") {
-        const r = form.querySelector(`input[name=vendor][value="${CSS.escape(q.get(k))}"]`);
+      if (RADIOS.includes(k)) {
+        const r = form.querySelector(`input[name=${k}][value="${CSS.escape(q.get(k))}"]`);
         if (r) r.checked = true;
       } else if (form.elements[k]) {
         form.elements[k].value = q.get(k);
       }
     });
+  }
+
+  // Grey out options the selected vendor doesn't implement; fall back to a supported one.
+  function applySupport() {
+    const vendor = new FormData(form).get("vendor");
+    const sup = FabricModel.VENDORS[vendor].supports;
+    const notes = [];
+    for (const key of ["irb_mode", "bum_mode"]) {
+      const radios = Array.from(form.querySelectorAll(`input[name=${key}]`));
+      radios.forEach((r) => {
+        const ok = sup[key].includes(r.value);
+        r.disabled = !ok;
+        r.parentElement.title = ok ? "" : FabricModel.UNSUPPORTED[`${vendor}|${key}|${r.value}`];
+        if (!ok && r.checked) {
+          radios.find((x) => sup[key].includes(x.value)).checked = true;
+          notes.push(FabricModel.UNSUPPORTED[`${vendor}|${key}|${r.value}`]);
+        }
+      });
+      const blocked = radios.filter((r) => r.disabled).map((r) => FabricModel.UNSUPPORTED[`${vendor}|${key}|${r.value}`]);
+      if (!notes.length && blocked.length) notes.push(...blocked);
+    }
+    const note = document.getElementById("opt-note");
+    note.textContent = notes.join(" ");
+    note.hidden = !notes.length;
+    document.getElementById("mcast-field").hidden = new FormData(form).get("bum_mode") !== "multicast";
   }
 
   function esc(s) {
@@ -80,7 +110,10 @@
       ["BGP sessions / spine", `${2 * L}`, `${L} underlay + ${L} EVPN`],
       ["BGP sessions / leaf", `${2 * S}`, `${S} underlay + ${S} EVPN`],
       ["Spine failure", `−${(100 / S).toFixed(S === 3 ? 1 : 0)}%`, S === 1 ? "single spine: no redundancy" : "bisection bandwidth lost"],
-      ["VNIs", `${f.vlans.length + f.vrfs.length}`, `${f.vlans.length} L2 · ${f.vrfs.length} L3`],
+      ["VNIs", `${f.vlans.length + (f.symmetric ? f.vrfs.length : 0)}`,
+        `${f.vlans.length} L2 · ${f.symmetric ? f.vrfs.length : 0} L3`],
+      ["Overlay", f.symmetric ? "SYM" : "ASYM", f.irb_label],
+      ["BUM", f.multicast ? "PIM" : "IR", f.multicast ? `anycast RP ${f.rp_address}` : "head-end via EVPN type-3"],
     ];
     document.getElementById("gen-stats").innerHTML = stats.map(([k, v, s]) =>
       `<div class="stat${k === "Spine failure" && S === 1 ? " warn" : ""}"><span class="stat-k">${esc(k)}</span>` +
@@ -93,8 +126,13 @@
       f.devices.map((d) => [d.name, d.role, d.asn, d.router_id, d.vtep_ip || "—"]));
     const links = table(["Spine", "Interface", "IP", "Leaf", "Interface", "IP", "Subnet"],
       f.plan.links.map((l) => [l.a, l.a_if, l.a_ip, l.b, l.b_if, l.b_ip, l.subnet]));
-    const tenants = table(["VRF", "L3VNI", "VLAN", "Name", "L2VNI", "Subnet", "Anycast GW"],
-      f.vrfs.flatMap((vrf) => vrf.vlans.map((v) => [vrf.name, vrf.l3vni, v.id, v.name, v.vni, v.subnet, v.gateway])));
+    const tHead = ["VRF", "L3VNI", "VLAN", "Name", "L2VNI", "Subnet", "Anycast GW"];
+    if (f.multicast) tHead.push("BUM group");
+    const tenants = table(tHead, f.vrfs.flatMap((vrf) => vrf.vlans.map((v) => {
+      const row = [vrf.name, f.symmetric ? vrf.l3vni : "—", v.id, v.name, v.vni, v.subnet, v.gateway];
+      if (f.multicast) row.push(v.mcast_group);
+      return row;
+    })));
     document.getElementById("plan-out").innerHTML =
       `<h3>Supernet split</h3>${blocks}<h3>Devices</h3>${devs}<h3>Tenants</h3>${tenants}<h3>Fabric links</h3>${links}` +
       `<p class="muted small">Anycast gateway MAC ${esc(f.anycast_mac)} on every leaf.</p>`;
@@ -114,6 +152,7 @@
 
   function generate() {
     try {
+      applySupport();
       const { vendor, params } = readForm();
       const fabric = FabricModel.buildFabric(params, vendor);
       const configs = renderer.renderFabric(fabric);
@@ -171,5 +210,6 @@
   form.addEventListener("submit", (e) => e.preventDefault());
 
   loadUrl();
+  applySupport();
   generate();
 })();

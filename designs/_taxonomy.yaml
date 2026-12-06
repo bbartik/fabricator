@@ -54,6 +54,18 @@ tech:
     label: Distributed anycast gateway
     group: Overlay services
     blurb: Same gateway IP and MAC on every leaf, so first-hop routing happens at the edge.
+  asymmetric-irb:
+    label: Asymmetric IRB
+    group: Overlay services
+    blurb: Route on the ingress VTEP, bridge on the egress VTEP into the destination VNI; no L3VNI, but every VLAN must exist on every leaf.
+  ingress-replication:
+    label: Ingress replication
+    group: BUM handling
+    blurb: Head-end replication of broadcast, unknown-unicast and multicast to each remote VTEP learned via EVPN type-3 routes.
+  underlay-multicast:
+    label: Underlay multicast
+    group: BUM handling
+    blurb: PIM sparse-mode underlay with anycast RP; each VNI maps to an ASM group so the fabric replicates BUM instead of the ingress leaf.
   l3vpn:
     label: L3VPN
     group: Overlay services

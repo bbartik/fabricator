@@ -16,7 +16,7 @@
       <tr class="{{ d.status }}">
         <th scope="row"><a href="{{ root }}designs/{{ d.id }}/">{{ d.title }}</a>{% if d.status == 'planned' %} <span class="badge">planned</span>{% endif %}<br><span class="muted small">{{ taxonomy.categories[d.category] }}</span></th>
         {% for vid in vendors %}
-        <td>{% if vid in d.vendors %}<a class="cell-pill {{ d.status }}" href="{{ root }}designs/{{ d.id }}/#{{ vid }}">{{ vendors[vid].name }}</a>{% else %}<span class="cell-empty">·</span>{% endif %}</td>
+        <td>{% if vid in d.has and t in d.has[vid] %}<a class="cell-pill {{ d.status }}" href="{{ root }}designs/{{ d.id }}/#{{ vid }}">{{ vendors[vid].name }}</a>{% else %}<span class="cell-empty" title="{% if vid in d.vendors %}{{ vendors[vid].name }} implements this design without this option{% endif %}">{% if vid in d.vendors %}n/a{% else %}·{% endif %}</span>{% endif %}</td>
         {% endfor %}
       </tr>
     {% endfor %}

@@ -37,15 +37,40 @@
   <aside class="toc">
     <p class="toc-title">On this page</p>
     {% for s in d.sections %}<a href="#{{ s.title|lower|replace(' ', '-') }}">{{ s.title }}</a>{% endfor %}
+    {% if d.generator %}<a href="#options">Option support</a>{% endif %}
     <a href="#vendors">Vendor implementations</a>
     {% if d.generator %}<a class="btn btn-primary btn-block" href="{{ root }}generator/">Generate with your values</a>{% endif %}
   </aside>
 </section>
 
+{% if d.generator %}
+<section class="wrap section" id="options">
+  <div class="section-head">
+    <h2>Option support</h2>
+    <p>Each cell opens the generator with that option set. Unsupported cells explain why.</p>
+  </div>
+  <div class="matrix-scroll">
+  <table class="matrix options">
+    <thead><tr><th scope="col">Option</th>{% for v in d.vendors %}<th scope="col"><span class="vendor-head v-{{ v }}">{{ vendors[v].name }}<small>{{ samples[v].fabric.os }}</small></span></th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in option_rows %}
+      <tr>
+        <th scope="row">{{ row.label }}{% if row.value == defaults[row.key] %} <span class="muted small">default</span>{% endif %}</th>
+        {% for v in d.vendors %}
+        <td>{% if row.cells[v].ok %}<a class="cell-pill published" href="{{ root }}generator/?vendor={{ v }}&amp;{{ row.key }}={{ row.value }}">Supported · generate</a>{% else %}<span class="cell-no">Not supported</span><span class="cell-why">{{ row.cells[v].why }}</span>{% endif %}</td>
+        {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+
 <section class="wrap section" id="vendors">
   <div class="section-head">
     <h2>Vendor implementations</h2>
-    <p>Same design, same addressing: what changes is how each OS says it.</p>
+    <p>Same design, same addressing: what changes is how each OS says it. Samples use the defaults (symmetric IRB, ingress replication); use the option table or the generator for the other variants.</p>
   </div>
   <div class="tabs" data-tabs="vendor" data-hash>
     <div class="tab-list" role="tablist">

@@ -22,6 +22,14 @@ CASES = [
 ] + [
     {"params": {"spines": 1, "leaves": 1, "supernet": "192.168.0.0/22", "tenant_prefix": 26}, "vendor": "cisco"},
     {"params": {"spines": 8, "leaves": 64, "supernet": "10.0.0.0/8"}, "vendor": "juniper"},
+    # IRB / BUM option matrix, including unsupported vendor combinations
+    *[{"params": {"irb_mode": irb, "bum_mode": bum, "spines": 3, "leaves": 5}, "vendor": v}
+      for v in ("arista", "cisco", "juniper")
+      for irb in ("symmetric", "asymmetric")
+      for bum in ("ingress", "multicast")],
+    {"params": {"bum_mode": "multicast", "mcast_range": "232.1.0.0/16"}, "vendor": "arista"},
+    {"params": {"bum_mode": "multicast", "mcast_range": "239.9.9.0/30"}, "vendor": "cisco"},
+    {"params": {"bum_mode": "flood"}, "vendor": "arista"},
     # error cases must fail identically
     {"params": {"supernet": "10.0.0.1/16"}, "vendor": "arista"},
     {"params": {"supernet": "10.0.0.0/24"}, "vendor": "arista"},

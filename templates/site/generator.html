@@ -29,6 +29,21 @@
       </div>
     </fieldset>
     <fieldset>
+      <legend>Overlay options</legend>
+      <label>Inter-subnet routing</label>
+      <div class="seg" data-opt="irb_mode">
+        <label class="seg-opt"><input type="radio" name="irb_mode" value="symmetric" checked><span>Symmetric</span></label>
+        <label class="seg-opt"><input type="radio" name="irb_mode" value="asymmetric"><span>Asymmetric</span></label>
+      </div>
+      <label>BUM replication</label>
+      <div class="seg" data-opt="bum_mode">
+        <label class="seg-opt"><input type="radio" name="bum_mode" value="ingress" checked><span>Ingress repl.</span></label>
+        <label class="seg-opt"><input type="radio" name="bum_mode" value="multicast"><span>Multicast</span></label>
+      </div>
+      <p class="opt-note" id="opt-note" hidden></p>
+      <label id="mcast-field" hidden>Multicast group range <input name="mcast_range" value="{{ defaults.mcast_range }}"><small>ASM range; one group per L2VNI. Anycast RP is placed on the spines automatically.</small></label>
+    </fieldset>
+    <fieldset>
       <legend>Tenants</legend>
       <label>VRFs and VLANs
         <textarea name="vrfs" rows="3" spellcheck="false">{% for vrf in defaults.vrfs %}{{ vrf.name }}: {% for v in vrf.vlans %}{{ v.id }} {{ v.name }}{% if not loop.last %}, {% endif %}{% endfor %}

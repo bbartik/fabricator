@@ -72,3 +72,45 @@ def test_configs_render_and_reference_every_peer(vendor):
         assert not re.search(r"\n\s*\n\s*\n", cfg), "no stray blank-line runs"
     for v in fabric["vlans"]:
         assert str(v["vni"]) in configs["leaf1"]
+
+
+@pytest.mark.parametrize("vendor,irb,bum,ok", [
+    ("arista", "asymmetric", "multicast", True),
+    ("cisco", "asymmetric", "ingress", False),
+    ("cisco", "symmetric", "multicast", True),
+    ("juniper", "asymmetric", "ingress", True),
+    ("juniper", "symmetric", "multicast", False),
+])
+def test_vendor_option_support(vendor, irb, bum, ok):
+    params = {"irb_mode": irb, "bum_mode": bum}
+    if ok:
+        build_fabric(params, vendor)
+    else:
+        with pytest.raises(FabricError):
+            build_fabric(params, vendor)
+
+
+@pytest.mark.parametrize("vendor", ["arista", "cisco"])
+def test_multicast_rendering(vendor):
+    fabric, configs = render_fabric({"bum_mode": "multicast", "spines": 2, "leaves": 2}, vendor)
+    rp = fabric["rp_address"]
+    assert ipaddress.ip_address(rp) not in {ipaddress.ip_address(d["router_id"]) for d in fabric["devices"]}
+    groups = [v["mcast_group"] for v in fabric["vlans"]]
+    assert len(set(groups)) == len(groups)
+    for sp in fabric["spines"]:
+        cfg = configs[sp["name"]]
+        assert rp in cfg
+        for other in fabric["spines"]:
+            assert f"{rp} {other['router_id']}" in cfg  # anycast-RP set
+    leaf = configs["leaf1"]
+    assert all(g in leaf for g in groups)
+    assert "ingress-replication" not in leaf
+
+
+@pytest.mark.parametrize("vendor", ["arista", "juniper"])
+def test_asymmetric_has_no_l3vni(vendor):
+    fabric, configs = render_fabric({"irb_mode": "asymmetric"}, vendor)
+    l3vni = f"vni {fabric['vrfs'][0]['l3vni']}"
+    assert l3vni not in configs["leaf1"]
+    _, sym = render_fabric({"irb_mode": "symmetric"}, vendor)
+    assert l3vni in sym["leaf1"]
