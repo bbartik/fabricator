@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Config generator · Fabricator{% endblock %}
+{% block main %}
+<section class="page-head compact">
+  <div class="wrap">
+    <p class="eyebrow">Config generator · 3-stage EVPN-VXLAN</p>
+    <h1>Enter an ASN and a supernet. Get a fabric.</h1>
+    <p class="lede">Everything runs in your browser. The same model and templates build the design pages, and CI checks that the two produce identical output.</p>
+  </div>
+</section>
+
+<section class="wrap gen">
+  <form id="gen-form" class="gen-form" autocomplete="off">
+    <fieldset>
+      <legend>Vendor</legend>
+      <div class="seg">
+        {% for vid, vmeta in vendors.items() %}
+        <label class="seg-opt v-{{ vid }}"><input type="radio" name="vendor" value="{{ vid }}" {% if loop.first %}checked{% endif %}><span>{{ vmeta.name }}</span></label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Fabric</legend>
+      <label>Base ASN <input name="asn_base" inputmode="numeric" value="{{ defaults.asn_base }}"><small>Spines use this; leaves get base+1, base+2, …</small></label>
+      <label>Supernet <input name="supernet" value="{{ defaults.supernet }}"><small>Split into 4: Loopback0 · VTEP · /31s · tenant subnets</small></label>
+      <div class="row2">
+        <label>Spines <input name="spines" type="number" min="1" max="8" value="{{ defaults.spines }}"></label>
+        <label>Leaves <input name="leaves" type="number" min="1" max="64" value="{{ defaults.leaves }}"></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Tenants</legend>
+      <label>VRFs and VLANs
+        <textarea name="vrfs" rows="3" spellcheck="false">{% for vrf in defaults.vrfs %}{{ vrf.name }}: {% for v in vrf.vlans %}{{ v.id }} {{ v.name }}{% if not loop.last %}, {% endif %}{% endfor %}
+{% endfor %}</textarea>
+        <small>One VRF per line: <code>NAME: vlan name, vlan name</code></small>
+      </label>
+      <details>
+        <summary>Advanced</summary>
+        <label>Tenant subnet size <input name="tenant_prefix" inputmode="numeric" value="{{ defaults.tenant_prefix }}"><small>Prefix length per VLAN</small></label>
+        <label>Anycast gateway MAC <input name="anycast_mac" value="{{ defaults.anycast_mac }}"><small>Keep it identical across vendors if sites will ever be stitched</small></label>
+      </details>
+    </fieldset>
+  </form>
+
+  <div class="gen-out">
+    <div id="gen-error" class="error" hidden></div>
+    <div id="gen-result">
+      <div class="stats" id="gen-stats"></div>
+      <div class="diagram-card"><div id="diagram" class="diagram"></div></div>
+
+      <div class="tabs" data-tabs="out">
+        <div class="tab-list" role="tablist">
+          <button role="tab" class="tab" data-tab="configs">Configs</button>
+          <button role="tab" class="tab" data-tab="plan">Addressing plan</button>
+        </div>
+        <div class="tab-panel" data-panel="configs" role="tabpanel">
+          <div class="code-toolbar">
+            <div class="tab-list tab-list-sm" id="dev-tabs" role="tablist"></div>
+            <div class="code-actions">
+              <button class="btn btn-sm" id="copy-cfg">Copy</button>
+              <button class="btn btn-sm" id="dl-cfg">Download</button>
+              <button class="btn btn-sm btn-primary" id="dl-all">Download all</button>
+            </div>
+          </div>
+          <pre class="code tall"><code id="cfg-out"></code></pre>
+        </div>
+        <div class="tab-panel" data-panel="plan" role="tabpanel">
+          <div id="plan-out"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/nunjucks@3.2.4/browser/nunjucks.min.js"></script>
+<script src="{{ root }}static/js/model.js"></script>
+<script src="{{ root }}static/js/templates.js"></script>
+<script src="{{ root }}static/js/render.js"></script>
+<script src="{{ root }}static/js/diagram.js"></script>
+<script src="{{ root }}static/js/generator.js"></script>
+{% endblock %}

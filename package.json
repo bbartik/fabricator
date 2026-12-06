@@ -1,0 +1,8 @@
+{
+  "name": "fabricator",
+  "private": true,
+  "description": "Dev dependency for the Python/JS parity test (browser loads nunjucks from a CDN).",
+  "devDependencies": {
+    "nunjucks": "3.2.4"
+  }
+}

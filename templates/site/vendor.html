@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ vendors[v].name }} · Fabricator{% endblock %}
+{% block main %}
+<section class="page-head v-{{ v }}">
+  <div class="wrap">
+    <p class="eyebrow"><a href="{{ root }}#matrix">Designs</a> / By vendor</p>
+    <h1>{{ vendors[v].name }} <span class="muted">{{ vendors[v].os }}</span></h1>
+    <p class="lede">Every design implemented on {{ vendors[v].name }}. Each one links to the same pattern on the other vendors for comparison.</p>
+  </div>
+</section>
+<section class="wrap section">
+  <div class="cards">
+    {% for d in items %}
+    <a class="card {{ d.status }}" href="{{ root }}designs/{{ d.id }}/#{{ v }}">
+      <span class="card-kicker">{{ taxonomy.categories[d.category] }}{% if d.status == 'planned' %} · planned{% endif %}</span>
+      <h3>{{ d.title }}</h3>
+      <p>{{ d.summary }}</p>
+      {% if d.platforms and v in d.platforms %}<p class="muted small">Platforms: {{ d.platforms[v] }}</p>{% endif %}
+      <span class="tags">{% for t in d.tech %}<span class="tag">{{ tech[t].label }}</span>{% endfor %}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,10 @@
+id: evpn-multisite-dci
+title: EVPN Multi-Site DCI
+status: planned
+category: dci
+tech: [evpn, vxlan, multisite, ebgp-underlay]
+vendors: [arista, cisco, juniper]
+summary: >-
+  Two or more EVPN-VXLAN fabrics interconnected through border gateways that
+  re-originate routes, so each site keeps its own failure domain. Compares Cisco
+  Multi-Site BGW, Arista EVPN Gateway (domains), and Juniper seamless EVPN stitching.

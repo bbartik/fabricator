@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block main %}
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow">DC · EVPN-VXLAN · MPLS · Multi-site</p>
+    <h1>Network designs you can read from either end.</h1>
+    <p class="lede">Each pattern is written once and rendered for Arista, Cisco and Juniper: the design rationale, failure domains, scale math and working configs. Browse by technology, or by vendor.</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="generator/">Generate a fabric</a>
+      <a class="btn" href="#matrix">Browse the matrix</a>
+    </div>
+  </div>
+</section>
+
+<section class="wrap section" id="matrix">
+  <div class="section-head">
+    <h2>Technology × vendor</h2>
+    <p>Rows are technologies, columns are vendors. Solid cells are published, dashed are on the roadmap.</p>
+  </div>
+  <div class="matrix-scroll">
+  <table class="matrix">
+    <thead>
+      <tr>
+        <th scope="col">Technology</th>
+        {% for vid, vmeta in vendors.items() %}
+        <th scope="col"><a href="vendors/{{ vid }}/" class="vendor-head v-{{ vid }}">{{ vmeta.name }}<small>{{ vmeta.os }}</small></a></th>
+        {% endfor %}
+      </tr>
+    </thead>
+    {% for group, tags in tech_groups.items() %}
+    <tbody>
+      <tr class="group-row"><th colspan="{{ vendors|length + 1 }}" scope="rowgroup">{{ group }}</th></tr>
+      {% for t in tags %}
+      <tr>
+        <th scope="row"><a href="tech/{{ t }}/">{{ tech[t].label }}</a></th>
+        {% for vid in vendors %}
+        <td>
+          {% for d in matrix[t][vid] %}
+          <a class="cell-pill {{ d.status }}" href="designs/{{ d.id }}/#{{ vid }}" title="{{ d.title }}{% if d.status == 'planned' %} (planned){% endif %}">{{ d.title }}</a>
+          {% else %}
+          <span class="cell-empty" aria-label="none">·</span>
+          {% endfor %}
+        </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+
+<section class="wrap section">
+  <div class="section-head"><h2>Designs</h2></div>
+  <div class="cards">
+    {% for d in designs %}
+    <a class="card {{ d.status }}" href="designs/{{ d.id }}/">
+      <span class="card-kicker">{{ taxonomy.categories[d.category] }}{% if d.status == 'planned' %} · planned{% endif %}</span>
+      <h3>{{ d.title }}</h3>
+      <p>{{ d.summary }}</p>
+      <span class="tags">{% for t in d.tech %}<span class="tag">{{ tech[t].label }}</span>{% endfor %}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

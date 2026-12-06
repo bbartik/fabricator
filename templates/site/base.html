@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Fabricator{% endblock %}</title>
+<meta name="description" content="Advanced network designs (DC fabrics, EVPN-VXLAN, MPLS, multi-site) across Arista, Cisco and Juniper, with a config generator.">
+<link rel="stylesheet" href="{{ root }}static/css/site.css">
+</head>
+<body class="page-{{ page }}">
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="{{ root }}"><span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="4" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="20" cy="19" r="2"/><path d="M6 7l-2 10M6 7l6 10M6 7l14 10M18 7L4 17M18 7l-6 10M18 7l2 10"/></g></svg>
+    </span>Fabricator</a>
+    <nav class="nav">
+      <a href="{{ root }}#matrix" {% if page == 'home' %}class="active"{% endif %}>Designs</a>
+      {% for vid, vmeta in vendors.items() %}
+      <a href="{{ root }}vendors/{{ vid }}/" class="nav-vendor">{{ vmeta.name }}</a>
+      {% endfor %}
+      <a href="{{ root }}generator/" class="nav-cta {% if page == 'generator' %}active{% endif %}">Config generator</a>
+    </nav>
+  </div>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer class="footer">
+  <div class="wrap">
+    <p>Fabricator: design patterns indexed by vendor and by technology. Generated configs are lab-grade starting points; review before production.</p>
+    <p><a href="https://github.com/bbartik/fabricator">Source on GitHub</a></p>
+  </div>
+</footer>
+<script src="{{ root }}static/js/site.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

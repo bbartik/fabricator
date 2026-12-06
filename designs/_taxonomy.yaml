@@ -1,0 +1,64 @@
+# Vendors and technology tags used to index designs in both directions.
+# Each design lists its tags in `tech:`; every tag must be defined here.
+
+vendors:
+  arista:
+    name: Arista
+    os: EOS
+  cisco:
+    name: Cisco
+    os: NX-OS / IOS-XR
+  juniper:
+    name: Juniper
+    os: Junos
+
+categories:
+  data-center: Data center fabrics
+  dci: Multi-site / DCI
+  wan: MPLS & service provider
+
+tech:
+  clos-3stage:
+    label: 3-stage Clos
+    group: Topology
+    blurb: Leaf/spine with a single spine tier; every leaf is one hop from every other leaf via any spine.
+  clos-5stage:
+    label: 5-stage Clos
+    group: Topology
+    blurb: Pods of leaf/spine joined by a super-spine tier for scale-out beyond one spine layer's port count.
+  ebgp-underlay:
+    label: eBGP underlay
+    group: Underlay
+    blurb: RFC 7938-style eBGP on point-to-point links instead of an IGP; policy and failure domains per ASN.
+  isis-sr:
+    label: IS-IS + Segment Routing
+    group: Underlay
+    blurb: Link-state IGP carrying SR-MPLS prefix and adjacency SIDs; no LDP or RSVP.
+  evpn:
+    label: BGP EVPN
+    group: Control plane
+    blurb: MP-BGP address family (RFC 7432 / 8365) carrying MAC, MAC/IP and IP-prefix routes.
+  vxlan:
+    label: VXLAN
+    group: Data plane
+    blurb: MAC-in-UDP encapsulation with 24-bit VNIs, routed over an IP underlay.
+  mpls:
+    label: MPLS
+    group: Data plane
+    blurb: Label-switched forwarding; here signalled by Segment Routing.
+  symmetric-irb:
+    label: Symmetric IRB
+    group: Overlay services
+    blurb: Inter-subnet routing on ingress and egress VTEPs via a per-VRF L3VNI; VLANs need not exist everywhere.
+  anycast-gateway:
+    label: Distributed anycast gateway
+    group: Overlay services
+    blurb: Same gateway IP and MAC on every leaf, so first-hop routing happens at the edge.
+  l3vpn:
+    label: L3VPN
+    group: Overlay services
+    blurb: RFC 4364 VRFs with VPNv4/VPNv6 routes between PEs.
+  multisite:
+    label: EVPN multi-site
+    group: DCI
+    blurb: Interconnecting EVPN domains through gateways that re-originate routes and contain failure domains.

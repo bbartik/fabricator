@@ -1,0 +1,125 @@
+id: evpn-vxlan-3stage
+title: 3-Stage EVPN-VXLAN Fabric
+status: published
+category: data-center
+generator: true
+tech: [clos-3stage, ebgp-underlay, evpn, vxlan, symmetric-irb, anycast-gateway]
+vendors: [arista, cisco, juniper]
+platforms:
+  arista: 7050X / 7280R (leaf), 7050X / 7800R (spine)
+  cisco: Nexus 9300 cloud-scale (leaf and spine)
+  juniper: QFX5120 (leaf), QFX5220 / QFX5130 (spine)
+
+summary: >-
+  The default modern data center fabric: leaf/spine, eBGP everywhere, VXLAN
+  data plane, and BGP EVPN control plane with a distributed anycast gateway on
+  every leaf. Spines are "lean": they route the underlay and relay EVPN routes,
+  but hold no VTEPs, VLANs or tenant state.
+
+sections:
+  - title: When to use it
+    body: |
+      - Greenfield data centers from a handful of racks up to the port count of one spine tier
+        (roughly 32–128 leaves on today's 32×400G / 64×400G spines).
+      - Multi-tenant or segmented environments that need L2 stretch between racks without
+        spanning tree in the fabric.
+      - As the building block for multi-site designs: each site is one of these fabrics.
+
+      Outgrow it when leaf count exceeds spine radix, or when you need pods as separate
+      failure and change domains. That's the 5-stage design.
+
+  - title: Key design decisions
+    body: |
+      **eBGP underlay, one ASN for the spines, unique ASN per leaf.** RFC 7938 style. No IGP
+      to tune, every leaf is its own policy and failure domain, and AS-path loop prevention
+      stops leaf-to-leaf transit through another leaf. The shared spine ASN means a spine
+      never accepts a route that already transited a spine, so there's no valley routing.
+
+      **Overlay on separate loopback-to-loopback eBGP sessions.** Underlay and overlay fail
+      and get debugged independently. The alternative (EVPN on the same /31 sessions) saves
+      config but couples them.
+
+      **Spines are EVPN route servers, not route reflectors.** With eBGP the spine has to leave
+      the next hop alone so traffic goes VTEP-to-VTEP. Each OS expresses that differently;
+      see the vendor notes.
+
+      **Symmetric IRB with a per-VRF L3VNI.** Inter-subnet traffic is routed on ingress and
+      egress leaves, so a leaf only needs the VLANs it actually hosts. Asymmetric IRB is simpler,
+      but it needs every VLAN everywhere, so it scales with tenants × leaves.
+
+      **Explicit route-targets (VNI:VNI).** Auto-derived RTs embed the local ASN, which
+      differs on every leaf in an eBGP design. EOS handles this one way and NX-OS and Junos
+      another. Explicit RTs remove the ambiguity and keep the door open for mixed-vendor sites.
+
+      **Ingress replication for BUM.** No multicast underlay to design or operate. The cost is
+      head-end replication on the ingress leaf, which is fine until a VNI spans many dozens of VTEPs
+      with heavy BUM.
+
+  - title: Addressing plan
+    body: |
+      The generator splits one supernet into four equal blocks, in order:
+
+      | Block | Use |
+      |---|---|
+      | 1st quarter | Loopback0: router-ID and EVPN peering (spines first, then leaves) |
+      | 2nd quarter | Loopback1: VTEP source, leaves only |
+      | 3rd quarter | /31 point-to-point links, allocated leaf-major |
+      | 4th quarter | Tenant subnets, one per VLAN |
+
+      VNIs are derived: L2VNI = 10000 + VLAN ID, L3VNI = 50001 upward per VRF. This is
+      deterministic, so anyone can read a VNI and know the VLAN.
+
+  - title: Failure domains and convergence
+    body: |
+      - **Spine loss:** capacity drops by 1/S. Underlay ECMP and EVPN paths re-converge on BFD
+        (300 ms × 3 underlay). Overlay BFD runs slower (1 s × 3) because overlay sessions
+        survive any single link loss anyway.
+      - **Leaf loss:** single-homed hosts on that leaf are down. This baseline design is
+        single-homed on purpose; dual-homing (ESI-LAG, MLAG or vPC) is the next iteration
+        and changes the VTEP and ASN model per vendor.
+      - **Overlay session loss with underlay up:** routes are withdrawn even though the data plane
+        is fine. That's the main argument for loopback-to-loopback overlay sessions over many paths.
+      - **Blast radius of a bad route:** limited by per-leaf ASNs and explicit RTs; a
+        misconfigured VNI leaks only where its RT is imported.
+
+  - title: Scale math
+    body: |
+      For S spines and L leaves:
+
+      - BGP sessions per spine: 2L (underlay + overlay); per leaf: 2S.
+      - /31 links: S × L. Loopbacks: S + 2L.
+      - Losing one spine removes 1/S of the fabric's bisection bandwidth.
+      - EVPN state on each leaf ≈ (MACs + host IPs) of every VNI it imports + one type-5 per
+        remote subnet. Spines carry all of it in the control plane but none of it in hardware.
+
+      The generator computes these numbers for whatever you enter.
+
+  - title: Not covered yet
+    body: |
+      - Host multihoming (EVPN ESI-LAG / MLAG / vPC)
+      - IPv6 underlay or RFC 5549 unnumbered peering
+      - Border leaf and external connectivity
+      - Multicast underlay / TRM
+      - Management plane, AAA, NTP, logging
+
+vendor_notes:
+  arista: |
+    - Spines use `next-hop-unchanged` on the EVPN peer group to relay routes VTEP-to-VTEP.
+    - L3VNI is bound with `vxlan vrf <name> vni <l3vni>`; no transit VLAN required.
+    - Anycast gateway is `ip virtual-router mac-address` + `ip address virtual` per SVI.
+    - Per-VLAN MAC-VRFs (`vlan` under `router bgp`) with `redistribute learned`.
+    - EVPN sessions need `send-community extended`, or RTs are silently dropped.
+  cisco: |
+    - Spines need `retain route-target all` under `l2vpn evpn`. Without it an eBGP spine with no
+      local VRFs discards EVPN routes, which is the classic NX-OS lean-spine gotcha.
+    - Next hop is preserved with an outbound route-map (`set ip next-hop unchanged`).
+    - Each L3VNI needs a transit VLAN + SVI with `ip forward` (VLAN 3001 upward here).
+    - `rd auto` is safe; RTs are explicit because `route-target auto` uses the local ASN.
+  juniper: |
+    - Spines use `multihop no-nexthop-change` in the overlay group.
+    - Junos permits one lo0 unit per routing instance, so router-ID and VTEP share `lo0.0`;
+      the VTEP address is marked `primary` so VXLAN sources from it.
+    - Inter-subnet routing is EVPN type-5 (`ip-prefix-routes`) with the L3VNI. Junos's
+      type-2 symmetric IRB (`irb-symmetric-routing`) is release- and platform-dependent; check
+      your target before relying on it in a mixed-vendor site.
+    - `vni-options ... vrf-target` sets per-VNI RTs; `switch-options vrf-target` carries type-1/AD routes.

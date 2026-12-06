@@ -1,0 +1,9 @@
+id: evpn-vxlan-5stage
+title: 5-Stage EVPN-VXLAN with Super-Spine
+status: planned
+category: data-center
+tech: [clos-5stage, ebgp-underlay, evpn, vxlan, symmetric-irb, anycast-gateway]
+vendors: [arista, cisco, juniper]
+summary: >-
+  Multiple 3-stage pods joined by a super-spine tier. Covers ASN schemes per pod,
+  where EVPN routes are relayed, and pods as change and failure domains.

@@ -1,0 +1,9 @@
+id: sr-mpls-l3vpn
+title: SR-MPLS Core with L3VPN
+status: planned
+category: wan
+tech: [isis-sr, mpls, l3vpn]
+vendors: [arista, cisco, juniper]
+summary: >-
+  IS-IS with Segment Routing as the transport, BGP route reflectors, and RFC 4364
+  L3VPN services on PEs. IOS-XR, Junos and EOS side by side.

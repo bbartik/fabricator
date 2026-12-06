@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ d.title }} · Fabricator{% endblock %}
+{% block main %}
+<section class="page-head">
+  <div class="wrap">
+    <p class="eyebrow"><a href="{{ root }}#matrix">Designs</a> / {{ taxonomy.categories[d.category] }}</p>
+    <h1>{{ d.title }}{% if d.status == 'planned' %} <span class="badge">planned</span>{% endif %}</h1>
+    <p class="lede">{{ d.summary }}</p>
+    <div class="tags">
+      {% for t in d.tech %}<a class="tag" href="{{ root }}tech/{{ t }}/" title="{{ tech[t].blurb }}">{{ tech[t].label }}</a>{% endfor %}
+    </div>
+  </div>
+</section>
+
+{% if d.status == 'planned' %}
+<section class="wrap section narrow">
+  <div class="callout">This design is on the roadmap. It will cover {% for v in d.vendors %}{{ vendors[v].name }}{% if not loop.last %}, {% endif %}{% endfor %}.</div>
+</section>
+{% else %}
+<section class="wrap section">
+  <div class="diagram-card">
+    <div class="diagram-head">
+      <h2>Reference topology</h2>
+      <span class="muted">{{ defaults.spines }} spines · {{ defaults.leaves }} leaves · {{ defaults.supernet }} · base ASN {{ defaults.asn_base }}</span>
+    </div>
+    <div id="diagram" class="diagram" data-vendor="arista"></div>
+  </div>
+</section>
+
+<section class="wrap section design-grid">
+  <article class="prose">
+    {% for s in d.sections %}
+    <h2 id="{{ s.title|lower|replace(' ', '-') }}">{{ s.title }}</h2>
+    {{ s.body|markdown }}
+    {% endfor %}
+  </article>
+  <aside class="toc">
+    <p class="toc-title">On this page</p>
+    {% for s in d.sections %}<a href="#{{ s.title|lower|replace(' ', '-') }}">{{ s.title }}</a>{% endfor %}
+    <a href="#vendors">Vendor implementations</a>
+    {% if d.generator %}<a class="btn btn-primary btn-block" href="{{ root }}generator/">Generate with your values</a>{% endif %}
+  </aside>
+</section>
+
+<section class="wrap section" id="vendors">
+  <div class="section-head">
+    <h2>Vendor implementations</h2>
+    <p>Same design, same addressing: what changes is how each OS says it.</p>
+  </div>
+  <div class="tabs" data-tabs="vendor" data-hash>
+    <div class="tab-list" role="tablist">
+      {% for v in d.vendors %}
+      <button role="tab" class="tab v-{{ v }}" data-tab="{{ v }}">{{ vendors[v].name }} <small>{{ samples[v].fabric.os if v in samples else vendors[v].os }}</small></button>
+      {% endfor %}
+    </div>
+    {% for v in d.vendors %}
+    <div class="tab-panel" data-panel="{{ v }}" role="tabpanel">
+      <div class="vendor-notes">
+        <div>
+          <h3>Implementation notes</h3>
+          {{ d.vendor_notes[v]|markdown if d.vendor_notes and v in d.vendor_notes else '' }}
+        </div>
+        {% if d.platforms and v in d.platforms %}
+        <dl class="kv"><dt>Reference platforms</dt><dd>{{ d.platforms[v] }}</dd></dl>
+        {% endif %}
+      </div>
+      {% if v in samples %}
+      <div class="tabs configs" data-tabs="dev-{{ v }}">
+        <div class="tab-list tab-list-sm" role="tablist">
+          {% for name in samples[v].configs %}
+          <button role="tab" class="tab" data-tab="{{ name }}">{{ name }}</button>
+          {% endfor %}
+        </div>
+        {% for name, cfg in samples[v].configs.items() %}
+        <div class="tab-panel" data-panel="{{ name }}" role="tabpanel">
+          <div class="code-head"><span>{{ name }} · {{ samples[v].fabric.os }}</span><button class="btn btn-sm" data-copy>Copy</button></div>
+          <pre class="code"><code>{{ cfg }}</code></pre>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if d.status == 'published' %}
+<script src="{{ root }}static/js/model.js"></script>
+<script src="{{ root }}static/js/diagram.js"></script>
+<script>
+  (function () {
+    var el = document.getElementById("diagram");
+    function draw(v) { Diagram.draw(el, FabricModel.buildFabric({}, v)); }
+    draw("arista");
+    document.addEventListener("tabchange", function (e) {
+      if (e.detail.group === "vendor") draw(e.detail.tab);
+    });
+  })();
+</script>
+{% endif %}
+{% endblock %}

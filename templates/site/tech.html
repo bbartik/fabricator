@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ tech[t].label }} · Fabricator{% endblock %}
+{% block main %}
+<section class="page-head">
+  <div class="wrap">
+    <p class="eyebrow"><a href="{{ root }}#matrix">Designs</a> / {{ tech[t].group }}</p>
+    <h1>{{ tech[t].label }}</h1>
+    <p class="lede">{{ tech[t].blurb }}</p>
+  </div>
+</section>
+<section class="wrap section">
+  <table class="list-table">
+    <thead><tr><th>Design</th>{% for vid, vmeta in vendors.items() %}<th>{{ vmeta.name }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for d in items %}
+      <tr class="{{ d.status }}">
+        <th scope="row"><a href="{{ root }}designs/{{ d.id }}/">{{ d.title }}</a>{% if d.status == 'planned' %} <span class="badge">planned</span>{% endif %}<br><span class="muted small">{{ taxonomy.categories[d.category] }}</span></th>
+        {% for vid in vendors %}
+        <td>{% if vid in d.vendors %}<a class="cell-pill {{ d.status }}" href="{{ root }}designs/{{ d.id }}/#{{ vid }}">{{ vendors[vid].name }}</a>{% else %}<span class="cell-empty">·</span>{% endif %}</td>
+        {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
