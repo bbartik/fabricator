@@ -7,9 +7,9 @@
   const devTabs = document.getElementById("dev-tabs");
   const cfgOut = document.getElementById("cfg-out");
   const renderer = FabricRender.makeRenderer(nunjucks, window.FAB_TEMPLATES);
-  const FIELDS = ["vendor", "irb_mode", "bum_mode", "asn_base", "supernet", "spines", "leaves", "vrfs",
+  const FIELDS = ["vendor", "irb_mode", "bum_mode", "mh_mode", "asn_base", "supernet", "spines", "leaves", "vrfs",
     "tenant_prefix", "anycast_mac", "mcast_range"];
-  const RADIOS = ["vendor", "irb_mode", "bum_mode"];
+  const RADIOS = ["vendor", "irb_mode", "bum_mode", "mh_mode"];
 
   let current = { fabric: null, configs: {}, device: null };
 
@@ -42,6 +42,7 @@
         anycast_mac: fd.get("anycast_mac"),
         irb_mode: fd.get("irb_mode"),
         bum_mode: fd.get("bum_mode"),
+        mh_mode: fd.get("mh_mode"),
         mcast_range: fd.get("mcast_range"),
         vrfs: parseVrfs(fd.get("vrfs")),
       },
@@ -73,7 +74,9 @@
     const vendor = new FormData(form).get("vendor");
     const sup = FabricModel.VENDORS[vendor].supports;
     const notes = [];
-    for (const key of ["irb_mode", "bum_mode"]) {
+    document.getElementById("mlag-term").textContent =
+      vendor === "juniper" ? "MLAG/vPC" : FabricModel.VENDORS[vendor].mlag_term;
+    for (const key of ["irb_mode", "bum_mode", "mh_mode"]) {
       const radios = Array.from(form.querySelectorAll(`input[name=${key}]`));
       radios.forEach((r) => {
         const ok = sup[key].includes(r.value);
@@ -114,10 +117,26 @@
         `${f.vlans.length} L2 · ${f.symmetric ? f.vrfs.length : 0} L3`],
       ["Overlay", f.symmetric ? "SYM" : "ASYM", f.irb_label],
       ["BUM", f.multicast ? "PIM" : "IR", f.multicast ? `anycast RP ${f.rp_address}` : "head-end via EVPN type-3"],
+      ["Hosts", f.mh_mode === "none" ? "SINGLE" : f.mh_esi ? "ESI" : f.mh_label.toUpperCase(),
+        f.mh_mode === "none" ? "single-homed" : `${f.plan.pairs.length} leaf pairs`],
     ];
     document.getElementById("gen-stats").innerHTML = stats.map(([k, v, s]) =>
       `<div class="stat${k === "Spine failure" && S === 1 ? " warn" : ""}"><span class="stat-k">${esc(k)}</span>` +
       `<span class="stat-v">${esc(v)}</span><span class="stat-s">${esc(s)}</span></div>`).join("");
+  }
+
+  function pairsTable(f) {
+    if (!f.plan.pairs.length) return "";
+    if (f.mh_esi) {
+      return `<h3>Leaf pairs · ESI</h3>` + table(["Pair", "Leaves", "Host LAG", "ESI", "LACP system-id"],
+        f.plan.pairs.map((p) => {
+          const m = f.leaves[2 * p.index - 2].mh;
+          return [p.index, `${p.a} + ${p.b}`, m.host_lag, p.esi, m.lacp_system_id];
+        }));
+    }
+    const peerCol = f.vendor === "cisco" ? "Keepalive /31" : "Peer-address /31";
+    return `<h3>Leaf pairs · ${esc(f.mh_label)}</h3>` + table(["Pair", "Leaves", "ASN", "Shared VTEP (VIP)", peerCol, "iBGP backup /31"],
+      f.plan.pairs.map((p) => [p.index, `${p.a} + ${p.b}`, f.leaves[2 * p.index - 2].asn, p.vip, p.peer_subnet, p.l3_subnet]));
   }
 
   function renderPlan(f) {
@@ -134,7 +153,7 @@
       return row;
     })));
     document.getElementById("plan-out").innerHTML =
-      `<h3>Supernet split</h3>${blocks}<h3>Devices</h3>${devs}<h3>Tenants</h3>${tenants}<h3>Fabric links</h3>${links}` +
+      `<h3>Supernet split</h3>${blocks}<h3>Devices</h3>${devs}${pairsTable(f)}<h3>Tenants</h3>${tenants}<h3>Fabric links</h3>${links}` +
       `<p class="muted small">Anycast gateway MAC ${esc(f.anycast_mac)} on every leaf.</p>`;
   }
 

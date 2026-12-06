@@ -8,7 +8,7 @@ Advanced network designs (data center fabrics, EVPN-VXLAN, MPLS, multi-site DCI)
 
 | Design | Status | Vendors |
 |---|---|---|
-| 3-Stage EVPN-VXLAN Fabric (eBGP underlay, anycast GW; symmetric or asymmetric IRB; ingress replication or PIM underlay multicast with anycast RP) | published + generator | EOS · NX-OS · Junos |
+| 3-Stage EVPN-VXLAN Fabric (eBGP underlay, anycast GW; symmetric or asymmetric IRB; ingress replication or PIM underlay multicast with anycast RP; single-homed, ESI or MLAG/vPC hosts) | published + generator | EOS · NX-OS · Junos |
 | 5-Stage EVPN-VXLAN with Super-Spine | planned | |
 | EVPN Multi-Site DCI | planned | |
 | SR-MPLS Core with L3VPN | planned | |
@@ -40,6 +40,9 @@ One supernet (≥ /22) is split into four equal blocks: Loopback0 (router-ID), L
 | Asymmetric IRB | ✓ | — symmetric only | ✓ |
 | Ingress replication (default) | ✓ | ✓ | ✓ |
 | Underlay multicast, anycast RP | ✓ | ✓ | — IR only for EVPN-VXLAN on QFX |
+| Single-homed hosts (default) | ✓ | ✓ | ✓ |
+| EVPN ESI multihoming (all-active) | ✓ | ✓ (`evpn esi multihoming`, check caveats) | ✓ ESI-LAG |
+| MLAG / vPC (shared anycast VTEP, iBGP backup over peer-link) | ✓ MLAG | ✓ vPC | — ESI-LAG only |
 
 Support lives in `VENDORS[...]["supports"]` in the model; the generator greys out unsupported choices and the matrix marks them.
 

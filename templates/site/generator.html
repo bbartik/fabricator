@@ -40,6 +40,12 @@
         <label class="seg-opt"><input type="radio" name="bum_mode" value="ingress" checked><span>Ingress repl.</span></label>
         <label class="seg-opt"><input type="radio" name="bum_mode" value="multicast"><span>Multicast</span></label>
       </div>
+      <label>Host multihoming</label>
+      <div class="seg" data-opt="mh_mode">
+        <label class="seg-opt"><input type="radio" name="mh_mode" value="none" checked><span>Single</span></label>
+        <label class="seg-opt"><input type="radio" name="mh_mode" value="esi"><span>ESI</span></label>
+        <label class="seg-opt"><input type="radio" name="mh_mode" value="mlag"><span id="mlag-term">MLAG/vPC</span></label>
+      </div>
       <p class="opt-note" id="opt-note" hidden></p>
       <label id="mcast-field" hidden>Multicast group range <input name="mcast_range" value="{{ defaults.mcast_range }}"><small>ASM range; one group per L2VNI. Anycast RP is placed on the spines automatically.</small></label>
     </fieldset>

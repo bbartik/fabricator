@@ -114,3 +114,46 @@ def test_asymmetric_has_no_l3vni(vendor):
     assert l3vni not in configs["leaf1"]
     _, sym = render_fabric({"irb_mode": "symmetric"}, vendor)
     assert l3vni in sym["leaf1"]
+
+
+def test_multihoming_needs_even_leaves():
+    with pytest.raises(FabricError, match="even"):
+        build_fabric({"mh_mode": "esi", "leaves": 3}, "arista")
+    with pytest.raises(FabricError):
+        build_fabric({"mh_mode": "mlag"}, "juniper")
+
+
+@pytest.mark.parametrize("vendor", VENDORS)
+def test_esi_pairs(vendor):
+    f = build_fabric({"mh_mode": "esi", "leaves": 6}, vendor)
+    lv = f["leaves"]
+    esis = [lv[i]["mh"]["esi"] for i in range(0, 6, 2)]
+    assert len(set(esis)) == 3
+    for i in range(0, 6, 2):
+        a, b = lv[i]["mh"], lv[i + 1]["mh"]
+        assert a["esi"] == b["esi"] and a["lacp_system_id"] == b["lacp_system_id"]
+        assert a["peer"] == lv[i + 1]["name"]
+    assert len({l["asn"] for l in lv}) == 6  # ESI keeps per-leaf ASNs
+
+
+@pytest.mark.parametrize("vendor", ["arista", "cisco"])
+def test_mlag_vpc_pairs(vendor):
+    f = build_fabric({"mh_mode": "mlag", "leaves": 4, "spines": 4}, vendor)
+    lv = f["leaves"]
+    for i in (0, 2):
+        a, b = lv[i], lv[i + 1]
+        assert a["asn"] == b["asn"]
+        assert a["mh"]["vip"] == b["mh"]["vip"]
+        assert a["mh"]["peer_remote"] == b["mh"]["peer_local"].split("/")[0]
+        assert a["mh"]["l3_remote"] == b["mh"]["l3_local"].split("/")[0]
+        if vendor == "arista":
+            assert a["vtep_ip"] == b["vtep_ip"] == a["mh"]["vip"]
+        else:
+            assert a["vtep_ip"] != b["vtep_ip"]  # PIPs differ, VIP shared
+    assert lv[0]["asn"] != lv[2]["asn"]
+    # all /31s (fabric + peer links) are distinct and inside the p2p block
+    nets = [l["subnet"] for l in f["plan"]["links"]]
+    nets += [p["peer_subnet"] for p in f["plan"]["pairs"]] + [p["l3_subnet"] for p in f["plan"]["pairs"]]
+    assert len(nets) == len(set(nets))
+    p2p = ipaddress.ip_network(f["plan"]["blocks"][2]["prefix"])
+    assert all(ipaddress.ip_network(n).subnet_of(p2p) for n in nets)

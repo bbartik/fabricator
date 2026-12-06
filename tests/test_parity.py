@@ -27,6 +27,15 @@ CASES = [
       for v in ("arista", "cisco", "juniper")
       for irb in ("symmetric", "asymmetric")
       for bum in ("ingress", "multicast")],
+    # multihoming x IRB x BUM
+    *[{"params": {"mh_mode": mh, "irb_mode": irb, "bum_mode": bum, "spines": 2, "leaves": 6}, "vendor": v}
+      for v in ("arista", "cisco", "juniper")
+      for mh in ("esi", "mlag")
+      for irb in ("symmetric", "asymmetric")
+      for bum in ("ingress", "multicast")],
+    {"params": {"mh_mode": "esi", "leaves": 5}, "vendor": "arista"},
+    {"params": {"mh_mode": "mlag", "spines": 8, "leaves": 64, "supernet": "10.0.0.0/20"}, "vendor": "arista"},
+    {"params": {"mh_mode": "mlag", "spines": 8, "leaves": 64, "supernet": "10.0.0.0/8"}, "vendor": "cisco"},
     {"params": {"bum_mode": "multicast", "mcast_range": "232.1.0.0/16"}, "vendor": "arista"},
     {"params": {"bum_mode": "multicast", "mcast_range": "239.9.9.0/30"}, "vendor": "cisco"},
     {"params": {"bum_mode": "flood"}, "vendor": "arista"},

@@ -23,7 +23,13 @@ VENDORS = {
         "spine_downlink": "Ethernet{n}",  # n = 1 + leaf index
         "spine_downlink_base": 1,
         "host_port": "Ethernet1",
-        "supports": {"irb_mode": ["symmetric", "asymmetric"], "bum_mode": ["ingress", "multicast"]},
+        "lag": "Port-Channel{n}",
+        "peer_link_po": "Port-Channel1000",
+        "peer_link_ports": ["Ethernet47", "Ethernet48"],
+        "keepalive_port": "",
+        "mlag_term": "MLAG",
+        "supports": {"irb_mode": ["symmetric", "asymmetric"], "bum_mode": ["ingress", "multicast"],
+                     "mh_mode": ["none", "esi", "mlag"]},
     },
     "cisco": {
         "name": "Cisco",
@@ -33,7 +39,13 @@ VENDORS = {
         "spine_downlink": "Ethernet1/{n}",
         "spine_downlink_base": 1,
         "host_port": "Ethernet1/1",
-        "supports": {"irb_mode": ["symmetric"], "bum_mode": ["ingress", "multicast"]},
+        "lag": "port-channel{n}",
+        "peer_link_po": "port-channel500",
+        "peer_link_ports": ["Ethernet1/47", "Ethernet1/48"],
+        "keepalive_port": "Ethernet1/46",
+        "mlag_term": "vPC",
+        "supports": {"irb_mode": ["symmetric"], "bum_mode": ["ingress", "multicast"],
+                     "mh_mode": ["none", "esi", "mlag"]},
     },
     "juniper": {
         "name": "Juniper",
@@ -43,7 +55,13 @@ VENDORS = {
         "spine_downlink": "et-0/0/{n}",
         "spine_downlink_base": 0,
         "host_port": "xe-0/0/0",
-        "supports": {"irb_mode": ["symmetric", "asymmetric"], "bum_mode": ["ingress"]},
+        "lag": "ae{n}",
+        "peer_link_po": "",
+        "peer_link_ports": [],
+        "keepalive_port": "",
+        "mlag_term": "MC-LAG",
+        "supports": {"irb_mode": ["symmetric", "asymmetric"], "bum_mode": ["ingress"],
+                     "mh_mode": ["none", "esi"]},
     },
 }
 
@@ -54,11 +72,23 @@ UNSUPPORTED = {
     ("juniper", "bum_mode", "multicast"):
         "Junos EVPN-VXLAN on QFX floods BUM with ingress replication; PIM underlay multicast is "
         "used for static (non-EVPN) VXLAN. Use ingress replication for this design.",
+    ("juniper", "mh_mode", "mlag"):
+        "Junos multihomes EVPN-VXLAN hosts with ESI-LAG; MC-LAG is not combined with an "
+        "EVPN-VXLAN fabric. Use ESI multihoming.",
 }
 
 MODES = {
     "irb_mode": {"symmetric": "Symmetric IRB", "asymmetric": "Asymmetric IRB"},
     "bum_mode": {"ingress": "Ingress replication", "multicast": "Underlay multicast (PIM ASM)"},
+    "mh_mode": {"none": "Single-homed hosts", "esi": "EVPN ESI multihoming", "mlag": "MLAG / vPC"},
+}
+
+MH_EMPTY = {
+    "pair": 0, "peer": "", "host_lag": "", "lag_id": 0,
+    "esi": "", "es_rt": "", "lacp_system_id": "", "es_number": 0, "es_system_mac": "",
+    "domain": "", "role_priority": 0, "vip": "",
+    "peer_link_po": "", "peer_link_ports": [], "keepalive_port": "",
+    "peer_local": "", "peer_local_ip": "", "peer_remote": "", "l3_local": "", "l3_remote": "",
 }
 
 LIMITS = {"spines": (1, 8), "leaves": (1, 64), "max_supernet_prefix": 22}
@@ -72,6 +102,7 @@ DEFAULTS = {
     "anycast_mac": "02:1c:73:00:00:01",
     "irb_mode": "symmetric",
     "bum_mode": "ingress",
+    "mh_mode": "none",
     "mcast_range": "239.1.0.0/16",
     "vrfs": [
         {"name": "TENANT-A", "vlans": [{"id": 10, "name": "WEB"}, {"id": 20, "name": "APP"}]},
@@ -152,6 +183,7 @@ def build_fabric(params: dict, vendor: str) -> dict:
         modes[key] = val
     symmetric = modes["irb_mode"] == "symmetric"
     multicast = modes["bum_mode"] == "multicast"
+    mh = modes["mh_mode"]
 
     asn_base = to_int(p["asn_base"], "Base ASN")
     n_sp = to_int(p["spines"], "Spines")
@@ -180,9 +212,12 @@ def build_fabric(params: dict, vendor: str) -> dict:
         "tenant": base + 3 * qsize,
     }
     qlen = plen + 2
-    if n_sp + n_lf + 2 > qsize:
+    if mh != "none" and n_lf % 2:
+        raise FabricError("Multihoming pairs leaves, so the leaf count must be even")
+    n_pairs = n_lf // 2 if mh != "none" else 0
+    if n_sp + n_lf + 2 > qsize or n_lf + n_pairs + 1 > qsize:
         raise FabricError("Supernet too small for router-id loopbacks")
-    if 2 * n_sp * n_lf > qsize:
+    if 2 * n_sp * n_lf + (4 * n_pairs if mh == "mlag" else 0) > qsize:
         raise FabricError("Supernet too small for point-to-point links")
     if not 8 <= tprefix <= 30 or tprefix < qlen:
         raise FabricError(f"Tenant subnet prefix must be between /{max(8, qlen)} and /30")
@@ -285,13 +320,15 @@ def build_fabric(params: dict, vendor: str) -> dict:
                 "name": f"leaf{j + 1}",
                 "role": "leaf",
                 "index": j,
-                "asn": asn_base + 1 + j,
+                # MLAG/vPC pairs share an ASN (they iBGP over the peer link); otherwise one per leaf.
+                "asn": asn_base + 1 + (j // 2 if mh == "mlag" else j),
                 "router_id": int_to_ip(blocks["loopback0"] + 1 + n_sp + j),
                 "vtep_ip": int_to_ip(blocks["loopback1"] + 1 + j),
                 "interfaces": [],
                 "underlay_peers": [],
                 "overlay_peers": [],
                 "host_port": vp["host_port"],
+                "mh": dict(MH_EMPTY, peer_link_ports=[]),
             }
         )
 
@@ -323,6 +360,50 @@ def build_fabric(params: dict, vendor: str) -> dict:
             sp["overlay_peers"].append({"ip": lf["router_id"], "asn": lf["asn"], "name": lf["name"]})
             lf["overlay_peers"].append({"ip": sp["router_id"], "asn": sp["asn"], "name": sp["name"]})
 
+    # Multihoming: leaves 2k-1/2k form pair k; one dual-homed host LAG per pair.
+    pairs = []
+    for k in range(1, n_pairs + 1):
+        a, b = leaves[2 * k - 2], leaves[2 * k - 1]
+        hex20 = "000000000000" + format(k, "04x") + "0001"  # type-0 ESI, 10 bytes
+        lacp_hex = "02000000" + format(k, "04x")
+        vip = int_to_ip(blocks["loopback1"] + 1 + n_lf + (k - 1))
+        pnet = blocks["p2p"] + 2 * n_sp * n_lf + 4 * (k - 1)  # two /31s per pair
+        pair = {"index": k, "a": a["name"], "b": b["name"], "esi": "", "vip": "",
+                "peer_subnet": "", "l3_subnet": ""}
+        for pos, (me, other) in enumerate(((a, b), (b, a))):
+            m = me["mh"]
+            m["pair"] = k
+            m["peer"] = other["name"]
+            m["lag_id"] = 1
+            m["host_lag"] = vp["lag"].format(n=1 if vendor != "juniper" else 0)
+            if mh == "esi":
+                m["esi"] = ":".join(hex20[i:i + 2] for i in range(0, 20, 2)) if vendor == "juniper" \
+                    else ":".join(hex20[i:i + 4] for i in range(0, 20, 4))
+                m["es_rt"] = ":".join(hex20[i:i + 2] for i in range(8, 20, 2))
+                m["lacp_system_id"] = ":".join(lacp_hex[i:i + 2] for i in range(0, 12, 2)) \
+                    if vendor == "juniper" else ".".join(lacp_hex[i:i + 4] for i in range(0, 12, 4))
+                m["es_number"] = k
+                m["es_system_mac"] = ".".join(lacp_hex[i:i + 4] for i in range(0, 12, 4))
+                pair["esi"] = m["esi"]
+            else:  # mlag / vpc
+                m["domain"] = str(k)
+                m["role_priority"] = 10 * (pos + 1)
+                m["vip"] = vip
+                m["peer_link_po"] = vp["peer_link_po"]
+                m["peer_link_ports"] = list(vp["peer_link_ports"])
+                m["keepalive_port"] = vp["keepalive_port"]
+                m["peer_local"] = f"{int_to_ip(pnet + pos)}/31"
+                m["peer_local_ip"] = int_to_ip(pnet + pos)
+                m["peer_remote"] = int_to_ip(pnet + 1 - pos)
+                m["l3_local"] = f"{int_to_ip(pnet + 2 + pos)}/31"
+                m["l3_remote"] = int_to_ip(pnet + 3 - pos)
+                if vendor == "arista":  # EOS MLAG: both peers source VXLAN from one shared VTEP IP
+                    me["vtep_ip"] = vip
+                pair["vip"] = vip
+                pair["peer_subnet"] = f"{int_to_ip(pnet)}/31"
+                pair["l3_subnet"] = f"{int_to_ip(pnet + 2)}/31"
+        pairs.append(pair)
+
     macs = mac_formats(p["anycast_mac"])
 
     plan = {
@@ -333,6 +414,7 @@ def build_fabric(params: dict, vendor: str) -> dict:
             {"name": "Tenant subnets", "prefix": f"{int_to_ip(blocks['tenant'])}/{qlen}"},
         ],
         "links": links,
+        "pairs": pairs,
     }
 
     if multicast:
@@ -351,7 +433,12 @@ def build_fabric(params: dict, vendor: str) -> dict:
             "tenant_prefix": tprefix,
             "irb_mode": modes["irb_mode"],
             "bum_mode": modes["bum_mode"],
+            "mh_mode": mh,
         },
+        "mh_mode": mh,
+        "mh_esi": mh == "esi",
+        "mh_mlag": mh == "mlag",
+        "mh_label": vp["mlag_term"] if mh == "mlag" else MODES["mh_mode"][mh],
         "symmetric": symmetric,
         "multicast": multicast,
         "irb_label": MODES["irb_mode"][modes["irb_mode"]],
@@ -364,6 +451,7 @@ def build_fabric(params: dict, vendor: str) -> dict:
         "max_paths": max(n_sp, 2),
         "vrfs": vrfs,
         "vlans": all_vlans,
+        "vlan_list": ",".join(str(v["id"]) for v in all_vlans),
         "spines": spines,
         "leaves": leaves,
         "devices": spines + leaves,

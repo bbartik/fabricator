@@ -4,11 +4,12 @@ status: published
 category: data-center
 generator: true
 tech: [clos-3stage, ebgp-underlay, evpn, vxlan, symmetric-irb, asymmetric-irb, anycast-gateway,
-       ingress-replication, underlay-multicast]
+       ingress-replication, underlay-multicast, esi-multihoming, mlag]
 # tag -> vendors that implement the design but not that option
 tech_exceptions:
   asymmetric-irb: [cisco]
   underlay-multicast: [juniper]
+  mlag: [juniper]
 vendors: [arista, cisco, juniper]
 platforms:
   arista: 7050X / 7280R (leaf), 7050X / 7800R (spine)
@@ -116,6 +117,48 @@ sections:
       mroute state. Many operators share one group across several VNIs. The generator uses one
       per VNI for clarity.
 
+  - title: "Option: host multihoming (ESI vs MLAG/vPC)"
+    body: |
+      With multihoming on, leaves are paired in order (leaf1+leaf2, leaf3+leaf4, …), so the leaf count
+      must be even. Each pair gets a sample dual-homed host on an LACP bundle. Two ways to build it:
+
+      **EVPN ESI multihoming (all-active).** Both leaves configure the same 10-byte Ethernet
+      Segment Identifier on the LAG and the same LACP system-ID, so the host sees one partner.
+      Coordination happens in BGP, not over a cable:
+
+      - **Type-4 (ES) routes** let the segment's leaves discover each other and elect a
+        designated forwarder per VLAN, so only one of them floods BUM toward the host.
+      - **Type-1 (Ethernet A-D) routes** give remote VTEPs *aliasing* (load-balance to both
+        leaves even for MACs learned on one) and *mass withdrawal* (one route withdraws every MAC
+        on a failed segment).
+      - **Split-horizon** via the ESI label stops BUM coming back to the segment it came from.
+
+      **MLAG (Arista) / vPC (Cisco).** The pair runs a proprietary control protocol over a
+      peer-link and presents a **shared anycast VTEP** (Arista: one Loopback1 IP on both; Cisco:
+      a per-leaf PIP plus a shared VIP as a secondary). Remote VTEPs see one next hop for the pair.
+
+      | | ESI multihoming | MLAG / vPC |
+      |---|---|---|
+      | Standard | RFC 7432 / 8365 (multi-vendor) | proprietary, same vendor + model family |
+      | Inter-switch cabling | none | peer-link (+ keepalive on NX-OS) |
+      | VTEP model | each leaf keeps its own VTEP | shared anycast VTEP (VIP) |
+      | Leaf ASN | unique per leaf | **shared per pair**, iBGP over the peer-link |
+      | Orphan / single-attached ports | normal: just another local port | special handling (peer-link transit, orphan suspend) |
+      | Failure coordination | BGP (type-1/4); depends on overlay convergence | peer-link + keepalive; split-brain is a classic risk |
+      | Upgrades | each leaf independent | ISSU / careful sequencing of the pair |
+      | Maturity in the field | newer on some platforms; check release caveats | very mature, well-known failure modes |
+
+      **Pick ESI** for new builds where all leaves support it: no peer-link ports, no shared fate,
+      independent upgrades, and it works across vendors. **Pick MLAG/vPC** when the platform's
+      ESI support is immature or restricted (NX-OS ESI-MH carries feature caveats), when you need
+      orphan-port behaviour your ops team already knows, or to match an existing estate.
+
+      What the generator adds for MLAG/vPC: the peer-link bundle, a /31 for the peer
+      address/keepalive and a /31 for an underlay **iBGP backup session** across the peer-link.
+      Without the backup session, a leaf that loses all its uplinks blackholes traffic for the
+      shared VTEP. Both /31s come from the point-to-point block after the fabric links. The
+      pair VIPs come from the VTEP block after the leaf PIPs.
+
   - title: Addressing plan
     body: |
       The generator splits one supernet into four equal blocks, in order:
@@ -160,7 +203,6 @@ sections:
 
   - title: Not covered yet
     body: |
-      - Host multihoming (EVPN ESI-LAG / MLAG / vPC)
       - IPv6 underlay or RFC 5549 unnumbered peering
       - Border leaf and external connectivity
       - Tenant Routed Multicast (TRM)
@@ -173,6 +215,12 @@ vendor_notes:
     - Anycast gateway is `ip virtual-router mac-address` + `ip address virtual` per SVI.
     - Per-VLAN MAC-VRFs (`vlan` under `router bgp`) with `redistribute learned`.
     - EVPN sessions need `send-community extended`, or RTs are silently dropped.
+    - **ESI:** `evpn ethernet-segment` under the Port-Channel with `identifier` and an ES-import
+      `route-target import <mac>` (used by type-4 routes), plus a matching `lacp system-id` on both leaves.
+    - **MLAG:** peer-link trunk group `MLAG` (VLANs 4093/4094 excluded from STP), shared Loopback1
+      VTEP IP, `vxlan virtual-router encapsulation mac-address mlag-system-id` so both peers use the
+      same router MAC in symmetric IRB, and iBGP `MLAG-PEER` with `next-hop-self` over VLAN 4093.
+      `reload-delay` keeps a rebooting peer's host ports down until its uplinks and BGP are back.
     - **Asymmetric:** omit `vxlan vrf` and the VRF stanza under `router bgp`; type-2 MAC/IP
       routes populate ARP on the local SVIs, so every VLAN must be on every leaf.
     - **Underlay multicast:** `vxlan vlan <id> multicast group <g>` per VNI replaces the IMET
@@ -189,6 +237,15 @@ vendor_notes:
       `ingress-replication protocol bgp`. PIM goes on loopback0, loopback1 (the NVE source must
       be PIM-enabled) and the fabric links. The anycast RP lives on `loopback254`, with
       `ip pim anycast-rp <rp> <spine-rid>` for each spine.
+    - **ESI multihoming:** `evpn esi multihoming` globally, `ethernet-segment <n>` + `system-mac`
+      under the port-channel (ESI type-3), and `evpn multihoming core-tracking` on the uplinks so a
+      leaf that loses the fabric brings its ES links down. NX-OS ESI-MH has a longer list of
+      feature caveats than vPC (check the release notes for your Nexus model before choosing it).
+    - **vPC:** keepalive in its own VRF on a dedicated port, peer-link `port-channel500`,
+      `peer-switch` / `peer-gateway`, loopback1 with a per-leaf PIP plus the shared VIP as
+      `secondary`, `advertise virtual-rmac` on nve1, and `advertise-pip` under l2vpn evpn so
+      type-5 routes use the PIP. VLAN 3600 is the L3 backup SVI and must be listed in
+      `system nve infra-vlans`.
   juniper: |
     - Spines use `multihop no-nexthop-change` in the overlay group.
     - Junos permits one lo0 unit per routing instance, so router-ID and VTEP share `lo0.0`;
@@ -203,3 +260,6 @@ vendor_notes:
       Junos's long-standing default behaviour when all VLANs are present on all leaves.
     - **Underlay multicast is not offered:** Junos EVPN-VXLAN on QFX uses ingress replication
       for BUM. PIM-based VXLAN flooding applies to static, non-EVPN VXLAN.
+    - **ESI-LAG:** `esi <10-byte>` + `esi all-active` on the `ae`, a shared LACP `system-id`, and
+      `chassis aggregated-devices ethernet device-count`. This is Juniper's only multihoming model
+      for EVPN-VXLAN, so the MLAG option is not offered.

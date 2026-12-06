@@ -235,3 +235,7 @@ pre.code.tall { max-height: 720px; }
 .seg { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .seg-opt input:disabled + span { color: var(--ink-3); text-decoration: line-through; cursor: not-allowed; background: var(--paper-2); }
 .opt-note { font-size: 12px; color: var(--warn); font-weight: 400; margin: -4px 0 0; }
+.d-hostlink { stroke: var(--ink-2); stroke-width: 1.5; }
+.d-peerlink { stroke: var(--signal); stroke-width: 4; }
+.d-host { fill: var(--paper-2); stroke: var(--ink-2); stroke-width: 1.2; }
+.d-hosttext { font: 600 10.5px var(--mono); fill: var(--ink-2); text-anchor: middle; }

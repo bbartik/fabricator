@@ -66,6 +66,14 @@ tech:
     label: Underlay multicast
     group: BUM handling
     blurb: PIM sparse-mode underlay with anycast RP; each VNI maps to an ASM group so the fabric replicates BUM instead of the ingress leaf.
+  esi-multihoming:
+    label: EVPN ESI multihoming
+    group: Multihoming
+    blurb: "Standards-based all-active multihoming (RFC 7432): an Ethernet segment ID shared by the attached leaves, with DF election, aliasing and mass withdrawal in BGP."
+  mlag:
+    label: MLAG / vPC
+    group: Multihoming
+    blurb: Vendor-proprietary pair of switches presenting one LACP partner over a peer-link, typically with a shared anycast VTEP address.
   l3vpn:
     label: L3VPN
     group: Overlay services
